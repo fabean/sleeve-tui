@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"sleeve-tui/internal/config"
 	"sleeve-tui/internal/navidrome"
@@ -19,6 +18,7 @@ import (
 )
 
 type Model struct {
+	helpOffset                               int
 	loading                                  bool
 	pendingSongs                             *songsMsg
 	ctx                                      context.Context
@@ -398,6 +398,12 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	if m.help {
+		switch key {
+		case "j", "down", "pgdown":
+			m.helpOffset = min(max(0, 12-(m.rows()+1)), m.helpOffset+1)
+		case "k", "up", "pgup":
+			m.helpOffset = max(0, m.helpOffset-1)
+		}
 		if key == "?" || key == "esc" {
 			m.help = false
 		}
@@ -411,6 +417,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	case "?":
 		m.help = true
+		m.helpOffset = 0
 	case "s":
 		m.view = "settings"
 		m.form = [3]string{m.connection.Server, m.connection.User, ""}
@@ -691,7 +698,7 @@ func (m *Model) count() int {
 	}
 	return 0
 }
-func (m *Model) rows() int { return max(1, m.height-10) }
+func (m *Model) rows() int { return max(1, m.height-12) }
 func (m *Model) move(delta int) {
 	m.selected = min(max(0, m.selected+delta), max(0, m.count()-1))
 	m.keepVisible()
@@ -727,147 +734,4 @@ func safeURL(server string) string {
 		return ""
 	}
 	return u.Host
-}
-func (m *Model) View() tea.View {
-	width := min(240, max(30, m.width))
-	rows := m.rows()
-	lines := []string{"\x1b[1;36mSleeve TUI\x1b[0m  1 Artists  2 Albums  Tab Queue  s Settings  ? Help", ""}
-	if m.height < 16 || m.width < 45 {
-		v := tea.NewView("Sleeve TUI needs a terminal at least 45 columns × 16 rows.\nPress q or Ctrl+C to quit.")
-		v.AltScreen = true
-		return v
-	}
-	if m.help {
-		lines = append(lines,
-			"Keyboard", "",
-			"j/k or arrows  Navigate       Enter  Open artist/album or play selected track",
-			"p  Play album / full artist   a  Queue song/album   A  Queue whole album/artist",
-			"/  Search current library    o  Reverse artist release order",
-			"Tab  Queue                   i  Current track details",
-			"Space  Pause/play            n/b  Next/previous track",
-			"h/l  Seek -/+10 seconds      +/-  Volume",
-			"d  Remove upcoming entry     c  Clear upcoming tracks (in Queue)",
-			"[ / ]  Previous/next page    x  Stop audio and release decoder RAM",
-			"PgUp/PgDn  Scroll pages      g/G  First/last entry",
-			"s  Connection settings       q  Quit and stop playback", "",
-			"Artist albums play in displayed date order; undated albums go last.",
-		)
-	} else if m.view == "settings" {
-		lines = append(lines, "Navidrome connection  ·  Tab selects field, Ctrl+S connects", "", "Saved token only; your password is never written to disk.", "")
-		for i, label := range []string{"Server URL", "Username", "Password"} {
-			value := m.form[i]
-			if i == 2 {
-				value = strings.Repeat("*", utf8.RuneCountInString(value))
-			}
-			prefix := "  "
-			if i == m.field {
-				prefix = "> "
-			}
-			lines = append(lines, prefix+label+": "+value)
-		}
-		lines = append(lines, "", "Enter advances or connects; Esc returns; Ctrl+C quits.")
-	} else if m.view == "details" {
-		lines = append(lines, "Current track", "")
-		if m.queueIndex >= 0 && m.queueIndex < len(m.queue) {
-			s := m.queue[m.queueIndex]
-			lines = append(lines, "Title: "+s.Title, "Artist: "+s.Artist, "Album: "+s.Album,
-				fmt.Sprintf("Disc %d · track %d · %s · %s · %d kbps", max(1, s.Disc), s.Track, clock(s.Duration), strings.ToUpper(s.Format), s.Bitrate),
-				fmt.Sprintf("Year: %d   Genre: %s", s.Year, s.Genre), "", "Tab opens the queue. Enter in Queue jumps to a track.")
-		}
-	} else {
-		heading := strings.ToUpper(m.view[:1]) + m.view[1:]
-		switch m.view {
-		case "artist":
-			heading = m.artist.Name + " · albums in release order"
-			if m.connection.Newest {
-				heading += " · newest first"
-			} else {
-				heading += " · oldest first"
-			}
-		case "album":
-			heading = m.album.Name + " · " + m.album.Artist + " · " + m.album.Date()
-		case "queue":
-			heading = fmt.Sprintf("Queue · %d tracks", len(m.queue))
-		}
-		if m.query != "" && m.view == m.mode {
-			heading += " · search: " + m.query
-		}
-		lines = append(lines, heading, fmt.Sprintf("%d entries · %d/%d", m.count(), min(m.selected+1, m.count()), m.count()))
-		for i := m.top; i < min(m.count(), m.top+rows); i++ {
-			text := ""
-			switch m.view {
-			case "artists":
-				a := m.artists[i]
-				text = fmt.Sprintf("%-4d %s  ·  %d albums", i+1, a.Name, a.Count)
-			case "albums", "artist":
-				a := m.albums[i]
-				date := a.Date()
-				if date == "" {
-					date = "undated"
-				}
-				text = fmt.Sprintf("%-10s %s", date, a.Name)
-				if m.view == "albums" {
-					text += " · " + a.Artist
-				}
-			case "album":
-				s := m.album.Songs[i]
-				text = fmt.Sprintf("%d.%02d  %s  ·  %s", max(1, s.Disc), s.Track, s.Title, clock(s.Duration))
-			case "queue":
-				s := m.queue[i]
-				prefix := " "
-				if i == m.queueIndex {
-					prefix = "▶"
-				}
-				text = fmt.Sprintf("%s %d. %s · %s / %s", prefix, i+1, s.Title, s.Artist, s.Album)
-			}
-			text = ansi.Truncate(clean(text), width-4, "…")
-			if i == m.selected {
-				text = "\x1b[7m> " + text + "\x1b[0m"
-			} else {
-				text = "  " + text
-			}
-			lines = append(lines, text)
-		}
-		if m.count() == 0 && !m.busy {
-			lines = append(lines, "No results. Try another search or check your Navidrome library.")
-		}
-	}
-	for len(lines) < m.height-5 {
-		lines = append(lines, "")
-	}
-	if m.searching {
-		lines = append(lines, "/ "+m.searchInput+"_")
-	} else if m.busy {
-		lines = append(lines, "Loading…")
-	} else {
-		lines = append(lines, clean(m.status))
-	}
-	now := "Choose an album to begin."
-	if m.queueIndex >= 0 && m.queueIndex < len(m.queue) {
-		s := m.queue[m.queueIndex]
-		state := "Stopped"
-		if m.playing {
-			state = "Playing"
-		}
-		if m.paused {
-			state = "Paused"
-		}
-		now = fmt.Sprintf("%s  %s · %s  %s/%s  Vol %d%%  [%d/%d]", state, s.Title, s.Artist, clock(int(m.position)), clock(s.Duration), m.volume, m.queueIndex+1, len(m.queue))
-	}
-	lines = append(lines, "\x1b[36m"+ansi.Truncate(clean(now), width, "…")+"\x1b[0m", "Enter open · p play full album/artist · a queue · Space pause · / search · q quit")
-	if m.more {
-		lines[len(lines)-1] += " · ] next page"
-	}
-	var output strings.Builder
-	for i, line := range lines {
-		if i > 0 {
-			output.WriteByte('\n')
-		}
-		output.WriteString(ansi.Truncate(line, width, "…"))
-	}
-	v := tea.NewView(output.String())
-	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
-	v.WindowTitle = "Sleeve TUI · " + safeURL(m.connection.Server)
-	return v
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"sleeve-tui/internal/config"
 	"sleeve-tui/internal/navidrome"
@@ -110,5 +111,45 @@ func TestPauseReleasesDecoderAndPreservesPosition(t *testing.T) {
 	m.key(tea.KeyPressMsg{Code: tea.KeySpace})
 	if m.paused || m.position != 23.5 || m.queueIndex != 0 {
 		t.Fatal("resume lost track or playback position")
+	}
+}
+
+func TestLayoutFitsTerminalAcrossViews(t *testing.T) {
+	for _, size := range [][2]int{{45, 16}, {80, 24}, {120, 32}, {200, 60}} {
+		for _, view := range []string{"artists", "albums", "artist", "album", "queue", "settings", "details"} {
+			t.Run(fmt.Sprintf("%s/%dx%d", view, size[0], size[1]), func(t *testing.T) {
+				m := New(t.Context(), "", config.Connection{})
+				m.width, m.height, m.view = size[0], size[1], view
+				long := strings.Repeat("音楽 A very long title ", 30)
+				m.artists = []navidrome.Artist{{Name: long, Count: 15}}
+				m.albums = []navidrome.Album{{Name: long, Artist: long, Year: 2001}}
+				m.album = navidrome.Album{Name: long, Artist: long, Songs: []navidrome.Song{{Title: long, Artist: long}}}
+				m.queue = m.album.Songs
+				m.queueIndex = 0
+				for _, line := range strings.Split(m.View().Content, "\n") {
+					if ansi.StringWidth(line) > m.width {
+						t.Fatalf("line exceeds terminal: %d", ansi.StringWidth(line))
+					}
+				}
+				if n := len(strings.Split(m.View().Content, "\n")); n > m.height {
+					t.Fatalf("%d lines exceed %d", n, m.height)
+				}
+			})
+		}
+	}
+}
+
+func TestSmallTerminalKeepsSettingsAndHelpReachable(t *testing.T) {
+	m := New(t.Context(), "", config.Connection{})
+	m.width, m.height, m.view, m.field = 45, 16, "settings", 2
+	if !strings.Contains(m.View().Content, "Password") {
+		t.Fatal("focused password field hidden")
+	}
+	m.help = true
+	for range 20 {
+		m.key(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	}
+	if !strings.Contains(m.View().Content, "q quit") {
+		t.Fatal("cannot reach final help controls")
 	}
 }
