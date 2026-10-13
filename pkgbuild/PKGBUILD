@@ -1,0 +1,23 @@
+pkgname=sleeve-tui
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='A low-memory, album-first Navidrome TUI built with Go and Bubble Tea'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('mpv>=0.41')
+makedepends=('go>=1.27')
+options=('!debug')
+source=()
+sha256sums=()
+build() {
+ cd "$startdir/.."
+ ./bin/build
+}
+package() {
+ cd "$startdir/.."
+ install -Dm755 build/sleeve-tui "$pkgdir/usr/bin/sleeve-tui"
+ install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+ install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+ install -Dm644 "$startdir/sleeve-tui.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/sleeve-tui.svg"
+ install -Dm644 "$startdir/sleeve-tui.desktop" "$pkgdir/usr/share/applications/sleeve-tui.desktop"
+}

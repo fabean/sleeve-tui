@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sleeve TUI
+Comment=Browse Navidrome artists and play whole albums in a lightweight terminal interface
+Exec=sleeve-tui
+Icon=sleeve-tui
+Terminal=true
+Categories=AudioVideo;Audio;Player;
+Keywords=Navidrome;Subsonic;Music;Albums;Artists;Terminal;
