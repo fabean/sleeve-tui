@@ -28,7 +28,7 @@ func TestClientLibraryAndAuth(t *testing.T) {
 			response["artist"] = Artist{ID: "artist", Albums: []Album{{ID: "new", Year: 2020}, {ID: "old", Year: 1970}}}
 		case "/music/rest/getAlbum.view":
 			id := r.URL.Query().Get("id")
-			response["album"] = Album{ID: id, Name: id, Artist: "An Artist", Songs: []Song{{ID: id + "-2", Track: 2}, {ID: id + "-1", Track: 1}}}
+			response["album"] = Album{ID: id, Name: id, Artist: "An Artist", CoverArt: id + "-cover", Songs: []Song{{ID: id + "-2", Track: 2, CoverArt: "single"}, {ID: id + "-1", Track: 1}}}
 		case "/music/rest/search3.view":
 			if r.URL.Query().Get("songCount") != "0" || r.URL.Query().Get("albumOffset") != "100" {
 				t.Error("search pagination parameters")
@@ -63,6 +63,9 @@ func TestClientLibraryAndAuth(t *testing.T) {
 	}
 	if songs[0].AlbumID != "old" || songs[0].Artist != "An Artist" {
 		t.Fatal("missing track detail fallback")
+	}
+	if songs[0].CoverArt != "old-cover" || songs[1].CoverArt != "single" {
+		t.Fatal("missing album artwork fallback or overwritten song artwork")
 	}
 	_, albums, err := client.Search(t.Context(), "AC/DC", "albums", 100)
 	if err != nil || len(albums) != 1 {

@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"sleeve-tui/internal/config"
+	"sleeve-tui/internal/media"
 	"sleeve-tui/internal/navidrome"
 	"sleeve-tui/internal/tui"
 )
@@ -74,7 +75,13 @@ func run(arguments []string) int {
 		return 0
 	}
 	model := tui.New(ctx, *path, connection)
-	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithFPS(15))
+	desktop := &tui.DesktopPlayer{Model: model}
+	program := tea.NewProgram(desktop, tea.WithContext(ctx), tea.WithFPS(15))
+	controls, err := media.New(ctx, model.MediaState(), func(c media.Command) { program.Send(c) })
+	if err == nil {
+		desktop.Controls = controls
+		defer controls.Close()
+	}
 	_, runErr := program.Run()
 	closeErr := model.Close()
 	if err := errors.Join(runErr, closeErr); err != nil && ctx.Err() == nil {

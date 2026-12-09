@@ -1,77 +1,85 @@
-# Sleeve TUI
+# <img src="pkgbuild/sleeve-tui.svg" width="44" height="44" alt=""> Sleeve TUI
 
-An album-first Navidrome player built with Go and Bubble Tea v2. Run `sleeve-tui`, or open **Sleeve TUI** in the Omarchy app launcher.
+Sleeve plays albums from your Navidrome library in a Linux terminal. Flip through an artist’s discography in release order, put on a whole record, and open its cover while the music plays. The player draws eight visualizers from the audio, including a wireframe tunnel, a lava lamp, and a scrolling spectrogram.
 
-It starts in Artists or Albums, searches the chosen collection, orders an artist's albums by original release date, release date, or year, and plays albums in disc/track order. Undated releases come last in either direction. There is no playlist-centered home screen.
+![Sleeve browsing two records, rendering a cover in color, phosphor dots and ASCII, then playing a track with a live visualizer](docs/album-art-preview.gif)
 
-## Listening
+## Install
+
+You’ll need a Navidrome account and a terminal at least 38 columns wide by 12 rows high. A wider window leaves room for cover art beside the library.
+
+### Arch Linux and Omarchy
+
+Run these commands as your regular user. The installer uses `makepkg` to install the Go and mpv dependencies and build a pacman package with the player, launcher entry, and icon.
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/fabean/sleeve-tui.git
+cd sleeve-tui
+./bin/install
+sleeve-tui
+```
+
+You can also open **Sleeve TUI** from the app launcher. To update, run `git pull --ff-only` and `./bin/install` in the same checkout.
+
+### Other Linux distributions
+
+Install Git, Go 1.27 or newer, and mpv 0.41 or newer. Build and run Sleeve from the checkout.
+
+```sh
+git clone https://github.com/fabean/sleeve-tui.git
+cd sleeve-tui
+./bin/build
+./build/sleeve-tui
+```
+
+To install the binary for your account, run `install -Dm755 build/sleeve-tui "$HOME/.local/bin/sleeve-tui"`. With `~/.local/bin` on your `PATH`, you can then run `sleeve-tui` from any directory.
+
+## Play your first album
+
+1. On first launch, enter your Navidrome base URL (such as `https://music.example.com`), username, and password. Use **Tab** between fields and **Ctrl+S** to test and save the connection. If desktop Sleeve already has a saved connection, the TUI can use it immediately.
+2. Press **2** for Albums, then **/** to search. Type an album title and press **Enter**. Highlight a result and press **p** to play it in disc and track order.
+3. Press **4** to watch the player or **z** to open the album cover. **Esc** takes you back. Your desktop’s MPRIS media controls can pause, resume, stop, or skip tracks while another window has focus.
+
+## Covers and visualizers
+
+Sleeve draws the artwork with terminal characters. In the cover viewer, **v** cycles through the original colors, a green phosphor dot print with amber highlights, and plain ASCII. Set `NO_COLOR=1` for monochrome throughout the app.
+
+The default theme uses your terminal palette and picks up Omarchy’s accent and selection colors. To try the **Hacker** theme, press **t**, **2**, then **Enter**. The library opens with a CRT sweep and album titles briefly decode as you browse. Press **a** in the theme picker to toggle those animations.
+
+In the player, press **m** to choose Parallax, Kaleidoscope, Ridgeline, Strange Attractor, Lava Lamp, Spectrum, Spectrogram, or Stereo. Press **f** for a full-screen view. Pause freezes the scene and releases mpv. Resume reopens the stream at the saved position.
+
+## Controls
 
 | Key | Action |
 | --- | --- |
-| `1` / `2` | Artists / Albums |
-| arrows or `j` / `k` | Move selection |
-| Enter | Open artist or album; start at selected track; jump within queue |
-| `p` | Play full album, or full artist in the displayed album order |
-| `a` | Queue selected album or track; in artist list, queue the full artist |
-| `A` | Queue whole album; on artist page, queue all albums in displayed order |
-| `/` or Ctrl+F | Search; Enter submits, Esc cancels |
-| `o` | Switch artist albums between oldest and newest first |
-| Tab | Queue / return to library |
-| `i` | Current track details |
-| Space | Pause / resume; start selected collection when nothing is playing |
+| `1` / `2` / `3` / `4` | Open artists, albums, queue, or player |
+| `↑` / `↓` or `k` / `j` | Move the selection |
+| `Enter` | Open an artist or album, or play from the selected track |
+| `/` | Search artists or albums |
+| `p` | Play an album or an artist’s discography |
+| `a` / `A` | From a track list, queue the selected track or the whole album |
+| `Space` / `x` | Pause or resume / stop |
 | `n` / `b` | Next / previous track |
-| `h` / `l` | Seek backward / forward 10 seconds |
-| `+` / `-` | Volume |
-| `d` | Remove selected upcoming queue entry |
-| `c` | Clear upcoming queue entries |
-| `[` / `]` | Previous / next album or search page |
-| PgUp / PgDn, Ctrl+U / Ctrl+D | Move one screen |
-| `g` / `G` | First / last entry |
-| Esc or Backspace | Back; clear a library search |
-| `s` | Connection settings |
-| `?` | Help |
-| `x` | Stop and release decoder RAM |
-| `q` or Ctrl+C | Quit and stop audio |
+| `h` / `l` | Seek back / forward 10 seconds |
+| `-` / `+` | Lower / raise volume |
+| `v` / `V` | Next / previous visualizer or cover style |
+| `Esc` / `?` / `q` | Go back / show help / quit |
 
-Mouse wheel moves three rows per event. Only visible rows are rendered, even for a large artist list. Albums and search results are fetched in pages of 100; previous pages are replaced rather than retained. Artist pages use `getArtist`'s full discography. Full-artist playback gathers each album sequentially and replaces the queue only when all requests succeed. Queues last for the session; undo history, artwork, lyrics and a downloaded library cache are intentionally omitted.
-
-Pause saves the exact decoder position and closes the decoder. Resume reopens the stream at that position; it can take a moment, depending on the server. Stopping, finishing the queue, or quitting also closes the decoder. Terminal foreground/background and ANSI accent colors come from the terminal's Omarchy theme; no separate UI theme renderer or filesystem watcher is required.
+You can also double-click a track to play it, click the timeline to seek, or click a cover to enlarge it. The queue lasts for the current session.
 
 ## Connection
 
-If no TUI connection exists, Sleeve TUI reads desktop Sleeve's saved connection from `$XDG_DATA_HOME/Sleeve/sleeve/connection.json` (normally `~/.local/share/Sleeve/sleeve/connection.json`). It does not modify that file. Use `--no-import` to disable this behavior.
+Press **s** to edit your connection. Sleeve saves your server, username, salt, and Subsonic token in `~/.config/sleeve-tui/connection.json`, or under `$XDG_CONFIG_HOME` if set. Only your account can read the file (mode `0600`). Your password stays out of it.
 
-Settings uses Tab to select Server URL, Username or Password. Enter advances through the fields; Ctrl+S tests and saves. Password input is masked. Only a salted Subsonic token is saved, atomically and with mode 0600, in `$XDG_CONFIG_HOME/sleeve-tui/connection.json` (normally `~/.config/sleeve-tui/connection.json`). Use `--config /path/to/connection.json` for a separate connection. Use HTTPS for untrusted networks.
-
-`--check` verifies the saved connection and exits. `--version` and `--help` do not start the TUI or decoder.
-
-## Memory
-
-The Go binary is built without CGO or debug symbols. Its runtime has an 8 MiB soft Go-memory limit; that is not a total RSS cap. The decoder starts lazily and uses a 256 KiB forward packet buffer, zero backward cache, 0.3-second readahead and a 0.15-second audio buffer. Video, cover display, user configuration, Lua UI scripts and built-in overlays are disabled. All authenticated stream URLs go through a private Unix IPC socket rather than command-line arguments; player diagnostics are suppressed to keep those URLs out of logs.
-
-Measured on Josh's Omarchy desktop with its real Navidrome library and an AAC/M4A track:
-
-| State | Resident RAM | Proportional RAM |
-| --- | ---: | ---: |
-| Browsing or paused, no decoder | about 20 MiB | about 20 MiB |
-| Playing, TUI + mpv | about 92 MiB | about 67 MiB |
-
-Measurements exclude the terminal and shared system audio service. Proportional RAM accounts for shared library pages. Usage varies with codec, library size, queue length and system library sharing. The earlier Qt Sleeve measurement was 288 MiB resident / 153 MiB proportional. A minimal FFmpeg/ALSA pipeline was also measured: its total resident footprint was close to mpv's, while losing mpv's reliable IPC, seeking and volume controls, so mpv is retained.
-
-The small audio buffer prioritizes RAM over resilience to slow or jittery network connections. mpv must be available. Decoder errors appear in the TUI. No scrobbling or queue persistence is implemented.
-
-## Build and install
-
-```
-./bin/build
-./bin/test
-./bin/install
+```sh
+sleeve-tui --check                              # Test the saved connection
+sleeve-tui --config ~/.config/sleeve-work.json  # Use a separate profile
+sleeve-tui --no-import                          # Skip the desktop Sleeve connection
 ```
 
-Go 1.27+, mpv 0.41+, and an audio output are used by this build. Bubble Tea and its dependencies are pinned in `go.mod`/`go.sum`. No Cobra/Viper stack is needed for this single-purpose command with a few flags. `bin/test` runs unit and integration tests with the race detector, plus `go vet`. Integration tests use temporary config files, a mock Navidrome server, and real silent WAV playback. They verify date/track order, URL encoding, private token storage, bounded rendering, wheel navigation, full-album queue actions, decoder lifecycle and saved-position restart.
+## Development
 
-`bin/install` packages `/usr/bin/sleeve-tui`, its terminal launcher entry and its icon through `makepkg -fsi`. Normal terminal installs use sudo. A graphical agent can use a temporary makepkg configuration with `PACMAN_AUTH=(pkexec)`.
+The TUI is written in Go with Bubble Tea. From the checkout, `./bin/test` runs the race-enabled tests, playback integration tests, and `go vet`.
 
-MIT licensed. The Sleeve icon retains its original attribution.
-
-References: [Bubble Tea v2](https://github.com/charmbracelet/bubbletea), [mpv JSON IPC and buffer options](https://mpv.io/manual/stable/).
+[MIT license](LICENSE)

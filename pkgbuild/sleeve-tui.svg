@@ -1,1 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#7aa2f7"/><path d="M14 14h30v36H14z" fill="#13141c"/><circle cx="39" cy="32" r="16" fill="#24283b" stroke="#c0caf5" stroke-width="2"/><circle cx="39" cy="32" r="6" fill="#7aa2f7"/><circle cx="39" cy="32" r="2" fill="#13141c"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Sleeve TUI</title>
+  <desc>A teal-label record slips out of an amber jacket printed with a terminal prompt.</desc>
+  <g transform="translate(1 -3) rotate(-8 64 67)">
+    <circle cx="81" cy="65" r="41" fill="#152a2d" stroke="#72b9ac" stroke-width="2"/>
+    <g fill="none" stroke="#528480" stroke-width="2">
+      <path d="M93 32a35 35 0 0 1 22 24"/>
+      <path d="M91 38a29 29 0 0 1 18 20"/>
+      <path d="M114 77a35 35 0 0 1-21 21"/>
+    </g>
+    <circle cx="81" cy="65" r="14" fill="#85e5c8"/>
+    <circle cx="81" cy="65" r="3.5" fill="#152a2d"/>
+    <path d="M12 25h65q2 0 2 2v24a14 14 0 0 0 0 28v26q0 2-2 2H12q-3 0-3-3V28q0-3 3-3Z"
+          fill="#f3b44d" stroke="#263031" stroke-width="2.75" stroke-linejoin="round"/>
+    <path d="M15 28v76" fill="none" stroke="#ffd68a" stroke-width="3"/>
+    <g fill="#192d30">
+      <path d="M24 46h12l16 17-16 17H24l16-17Z"/>
+      <path d="M44 75h16v6H44Z"/>
+    </g>
+  </g>
+</svg>

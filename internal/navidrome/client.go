@@ -42,6 +42,7 @@ type Artist struct {
 	Albums []Album `json:"album"`
 }
 type Album struct {
+	CoverArt string `json:"coverArt"`
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Artist   string `json:"artist"`
@@ -67,6 +68,7 @@ func (a Album) Date() string {
 }
 
 type Song struct {
+	CoverArt string `json:"coverArt"`
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Artist   string `json:"artist"`
@@ -127,7 +129,19 @@ func New(c config.Connection) *Client {
 	transport.MaxIdleConns = 2
 	transport.MaxIdleConnsPerHost = 2
 	transport.IdleConnTimeout = 30 * time.Second
-	return &Client{connection: c, http: &http.Client{Timeout: 20 * time.Second, Transport: transport}}
+	return &Client{connection: c, http: &http.Client{
+		Timeout:   20 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// Navidrome URLs contain auth tokens. A redirected cover or API
+			// request must not forward the original URL as its referrer.
+			req.Header.Del("Referer")
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			return nil
+		},
+	}}
 }
 func (c *Client) Close() { c.http.CloseIdleConnections() }
 func (c *Client) URL(method string, params url.Values) string {
@@ -168,23 +182,35 @@ type response struct {
 	} `json:"searchResult3"`
 }
 
-func (c *Client) request(ctx context.Context, method string, params url.Values) (response, error) {
+func (c *Client) get(ctx context.Context, method string, params url.Values) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL(method, params), nil)
 	if err != nil {
-		return response{}, errors.New("invalid server URL; check Settings")
+		return nil, errors.New("invalid server URL; check Settings")
 	}
 	result, err := c.http.Do(req)
 	if err != nil {
-		return response{}, errors.New("cannot reach Navidrome; check the server URL, connection, and certificate")
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("cannot reach Navidrome; check the server URL, connection, and certificate")
+	}
+	if result.StatusCode != http.StatusOK {
+		result.Body.Close()
+		return nil, fmt.Errorf("Navidrome returned HTTP %d", result.StatusCode)
+	}
+	return result, nil
+}
+
+func (c *Client) request(ctx context.Context, method string, params url.Values) (response, error) {
+	result, err := c.get(ctx, method, params)
+	if err != nil {
+		return response{}, err
 	}
 	defer result.Body.Close()
-	if result.StatusCode != http.StatusOK {
-		return response{}, fmt.Errorf("Navidrome returned HTTP %d", result.StatusCode)
-	}
 	var envelope struct {
 		Response response `json:"subsonic-response"`
 	}
-	// Typed decoding discards artwork and unneeded metadata; cap unexpectedly large responses.
+	// Decode only the library metadata the TUI uses.
 	if err := json.NewDecoder(io.LimitReader(result.Body, 16<<20)).Decode(&envelope); err != nil {
 		return response{}, errors.New("server returned an invalid or oversized Navidrome response")
 	}
@@ -220,6 +246,9 @@ func (c *Client) Album(ctx context.Context, id string) (Album, error) {
 	SortSongs(r.Album.Songs)
 	for i := range r.Album.Songs {
 		s := &r.Album.Songs[i]
+		if s.CoverArt == "" {
+			s.CoverArt = r.Album.CoverArt
+		}
 		if s.Album == "" {
 			s.Album = r.Album.Name
 		}

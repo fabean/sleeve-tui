@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -18,6 +17,21 @@ import (
 )
 
 type Model struct {
+	covers                                   coverStore
+	coverOpen                                bool
+	coverViewMode                            coverMode
+	appearance, previousAppearance           config.Appearance
+	appearanceOpen                           bool
+	appearanceError                          error
+	motion                                   navMotion
+	indexCounts                              [27]int
+	albumSeconds, longestTrack               int
+	lastClick                                rowClick
+	editCursor                               lineCursor
+	visual                                   visualizer
+	focus, sceneMenu                         bool
+	libraryView                              string
+	librarySelection, libraryTop             int
 	helpOffset                               int
 	loading                                  bool
 	pendingSongs                             *songsMsg
@@ -87,8 +101,11 @@ func New(ctx context.Context, path string, c config.Connection) *Model {
 	if mode != "albums" {
 		mode = "artists"
 	}
+	appearance, appearanceErr := config.LoadAppearance(path)
 	return &Model{
-		ctx: ctx, path: path, connection: c, client: navidrome.New(c), player: player.New(ctx),
+		appearance: appearance, appearanceError: appearanceErr,
+		motion: navMotion{powerPending: appearance.Theme == config.HackerTheme && !appearance.ReducedMotion},
+		ctx:    ctx, path: path, connection: c, client: navidrome.New(c), player: player.New(ctx),
 		width: 100, height: 30, mode: mode, view: mode,
 		artists: []navidrome.Artist{}, albums: []navidrome.Album{}, queue: []navidrome.Song{},
 		queueIndex: -1, volume: 70, busy: c.Token != "", form: [3]string{c.Server, c.User, ""}, status: "Connecting…",
@@ -97,13 +114,14 @@ func New(ctx context.Context, path string, c config.Connection) *Model {
 func (m *Model) Init() tea.Cmd {
 	if m.connection.Token == "" {
 		m.view = "settings"
-		m.status = "Enter your Navidrome connection, then Ctrl+S to connect."
+		m.status = ""
 		return m.waitPlayer()
 	}
 	client, c := m.client, m.connection
 	return tea.Batch(m.waitPlayer(), func() tea.Msg { return authMsg{connection: c, client: client, err: client.Ping(m.ctx)} })
 }
 func (m *Model) Close() error {
+	m.covers.stop()
 	if m.cancelNav != nil {
 		m.cancelNav()
 	}
@@ -187,14 +205,37 @@ func (m *Model) connect() tea.Cmd {
 	}
 }
 func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	before := motionOrigin{view: m.view, picker: m.appearanceOpen, enabled: m.motionEnabled()}
+	rows := m.rows()
+	_, cmd := m.update(message)
+	if m.view != "details" || m.help || m.searching {
+		m.focus, m.sceneMenu = false, false
+	}
+	if m.rows() != rows {
+		m.keepVisible()
+	}
+	return m, m.syncCover(m.animate(m.updateMotion(before, message, cmd)))
+}
+
+func (m *Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
+	case coverResult:
+		m.receiveCover(msg)
+	case visualTick:
+		m.visual.scheduled = false
+		if m.playing && !m.paused && !m.loading {
+			m.visual.sample(m.player.VisualFrame())
+		}
 	case tea.WindowSizeMsg:
+		m.lastClick = rowClick{}
 		m.width, m.height = msg.Width, msg.Height
 		m.keepVisible()
 	case authMsg:
 		m.busy = false
 		if msg.err != nil {
 			msg.client.Close()
+			m.searching = false
+			m.editCursor = lineCursor{}
 			m.view = "settings"
 			m.status = msg.err.Error()
 			return m, nil
@@ -216,7 +257,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.view = msg.view
+		m.libraryView = ""
 		m.artists = msg.artists
+		m.indexCounts = countArtistInitials(msg.artists)
 		m.albums = msg.albums
 		m.more = msg.more
 		m.selected, m.top = 0, 0
@@ -226,6 +269,11 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.parent = "artist"
 		case "album":
 			m.album = msg.album
+			m.albumSeconds, m.longestTrack = 0, 0
+			for _, song := range m.album.Songs {
+				m.albumSeconds += max(0, song.Duration)
+				m.longestTrack = max(m.longestTrack, song.Duration)
+			}
 		case "artists", "albums":
 			m.album = navidrome.Album{}
 			m.artist = navidrome.Artist{}
@@ -310,9 +358,11 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.playing = false
 			m.paused = false
+			m.visual.reset()
 			m.status = "End of queue"
 			return m, tea.Batch(wait, m.stopPlayer())
 		case "error":
+			m.visual.reset()
 			m.playing = false
 			m.status = "Cannot play this track; check Navidrome and its audio format."
 			return m, tea.Batch(wait, m.stopPlayer())
@@ -323,22 +373,43 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.err.Error()
 		}
 	case tea.PasteMsg:
+		if m.appearanceOpen || m.coverOpen {
+			return m, nil
+		}
 		if m.view == "settings" {
-			m.form[m.field] += clean(msg.Content)
+			m.editCursor.edit(&m.form[m.field], "", msg.Content)
+		} else if m.searching {
+			m.editCursor.edit(&m.searchInput, "", msg.Content)
 		}
-		if m.searching {
-			m.searchInput += clean(msg.Content)
-		}
+	case tea.MouseClickMsg:
+		return m, m.click(msg, time.Now())
 	case tea.MouseWheelMsg:
-		if !m.busy {
-			if msg.Button == tea.MouseWheelDown {
-				m.move(3)
+		if m.coverOpen {
+			return m, nil
+		}
+		m.lastClick = rowClick{}
+		delta := 0
+		switch msg.Button {
+		case tea.MouseWheelDown:
+			delta = 3
+		case tea.MouseWheelUp:
+			delta = -3
+		}
+		if m.appearanceOpen {
+			if delta > 0 {
+				m.appearanceKey("down")
 			}
-			if msg.Button == tea.MouseWheelUp {
-				m.move(-3)
+			if delta < 0 {
+				m.appearanceKey("up")
 			}
+		} else if m.help {
+			lastLine := max(0, len(m.helpLines())-m.bodyHeight())
+			m.helpOffset = min(lastLine, max(0, m.helpOffset+delta))
+		} else if !m.busy && !m.searching && m.count() > 0 {
+			m.move(delta)
 		}
 	case tea.KeyPressMsg:
+		m.lastClick = rowClick{}
 		return m, m.key(msg)
 	}
 	return m, nil
@@ -348,6 +419,14 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if key == "ctrl+c" {
 		return tea.Quit
 	}
+	if m.appearanceOpen {
+		return m.appearanceKey(key)
+	}
+	if key == "ctrl+t" || (key == "t" && !m.searching && m.view != "settings") {
+		m.previousAppearance = m.appearance
+		m.appearanceOpen = true
+		return nil
+	}
 	if m.view == "settings" {
 		switch key {
 		case "esc":
@@ -355,12 +434,15 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 				return m.root()
 			}
 		case "tab", "down":
-			m.field = (m.field + 1) % 3
+			m.field = (m.field + 1) % len(m.form)
+			m.editCursor = lineCursor{}
 		case "shift+tab", "up":
-			m.field = (m.field + 2) % 3
+			m.field = (m.field + len(m.form) - 1) % len(m.form)
+			m.editCursor = lineCursor{}
 		case "enter":
 			if m.field < 2 {
 				m.field++
+				m.editCursor = lineCursor{}
 			} else if !m.busy {
 				return m.connect()
 			}
@@ -368,10 +450,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			if !m.busy {
 				return m.connect()
 			}
-		case "backspace":
-			m.form[m.field] = removeLast(m.form[m.field])
 		default:
-			m.form[m.field] += clean(msg.Text)
+			m.editCursor.edit(&m.form[m.field], key, msg.Text)
 		}
 		return nil
 	}
@@ -384,11 +464,61 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			m.searching = false
 			m.offset = 0
 			return m.root()
-		case "backspace":
-			m.searchInput = removeLast(m.searchInput)
 		default:
-			m.searchInput += clean(msg.Text)
+			m.editCursor.edit(&m.searchInput, key, msg.Text)
 		}
+		return nil
+	}
+	if m.coverOpen {
+		switch key {
+		case "z", "esc", "backspace":
+			m.coverOpen = false
+			return nil
+		case "v", "V":
+			delta := 1
+			if key == "V" {
+				delta = 2
+			}
+			m.coverViewMode = coverMode((int(m.coverViewMode) + delta) % 3)
+			return nil
+		case "r":
+			m.retryCover()
+			return nil
+		case "q":
+			return tea.Quit
+		case "space", "n", "b", "+", "-", "=":
+			// Playback controls continue through the normal handler below.
+		default:
+			return nil
+		}
+	}
+	if m.sceneMenu {
+		if key == "q" {
+			return tea.Quit
+		}
+		if len(key) == 1 && key[0] >= '1' && int(key[0]-'1') < len(visualModes) {
+			m.visual.mode = int(key[0] - '1')
+			m.sceneMenu = false
+			return nil
+		}
+		switch key {
+		case "enter", "m", "esc":
+			m.sceneMenu = false
+			return nil
+		case "up", "k", "V":
+			m.visual.cycle(-1)
+			return nil
+		case "down", "j", "v":
+			m.visual.cycle(1)
+			return nil
+		}
+	}
+	if m.focus && (key == "esc" || key == "backspace" || key == "left") {
+		m.focus = false
+		return nil
+	}
+	if key == "z" && !m.help && !m.sceneMenu && !m.busy {
+		m.openCover()
 		return nil
 	}
 	if m.loading {
@@ -400,7 +530,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.help {
 		switch key {
 		case "j", "down", "pgdown":
-			m.helpOffset = min(max(0, 12-(m.rows()+1)), m.helpOffset+1)
+			m.helpOffset = min(max(0, len(m.helpLines())-m.bodyHeight()), m.helpOffset+1)
 		case "k", "up", "pgup":
 			m.helpOffset = max(0, m.helpOffset-1)
 		}
@@ -419,9 +549,11 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.help = true
 		m.helpOffset = 0
 	case "s":
+		m.editCursor = lineCursor{}
 		m.view = "settings"
 		m.form = [3]string{m.connection.Server, m.connection.User, ""}
 	case "/", "ctrl+f":
+		m.editCursor = lineCursor{}
 		m.searching = true
 		m.searchInput = m.query
 	case "1", "2":
@@ -452,14 +584,32 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.keepVisible()
 	case "tab":
 		if m.view == "queue" || m.view == "details" {
-			return m.root()
+			m.closePanel()
+		} else if !m.busy {
+			m.openPanel("queue")
 		}
-		m.view = "queue"
-		m.selected = max(0, m.queueIndex)
-		m.keepVisible()
-	case "i":
-		if m.queueIndex >= 0 {
-			m.view = "details"
+	case "3":
+		if !m.busy {
+			m.openPanel("queue")
+		}
+	case "4", "i":
+		if !m.busy {
+			m.openPanel("details")
+		}
+	case "v", "V":
+		direction := 1
+		if key == "V" {
+			direction = -1
+		}
+		m.visual.cycle(direction)
+	case "m", "f":
+		if !m.busy {
+			m.openPanel("details")
+			if key == "m" {
+				m.focus, m.sceneMenu = false, true
+			} else {
+				m.focus, m.sceneMenu = !m.focus, false
+			}
 		}
 	case "o":
 		if m.view == "artist" {
@@ -468,6 +618,10 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			m.selected, m.top = 0, 0
 		}
 	case "esc", "backspace", "left":
+		if m.view == "queue" || m.view == "details" {
+			m.closePanel()
+			return nil
+		}
 		if m.view == "album" && m.parent == "artist" {
 			return m.openArtist(m.artist.ID)
 		}
@@ -499,26 +653,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return m.playSelection(true)
 		}
 	case "space":
-		if m.paused {
-			return m.playAt(m.queueIndex, m.position)
-		}
-		if !m.playing {
-			if m.queueIndex >= 0 {
-				return m.playIndex(m.queueIndex)
-			}
-			return m.playSelection(false)
-		}
-		m.paused = true
-		m.loading = true
-		engine, generation, position := m.player, m.generation, m.position
-		return func() tea.Msg {
-			pos, err := engine.Position()
-			if err == nil {
-				position = pos
-			}
-			stopErr := engine.Stop()
-			return pauseMsg{generation: generation, position: position, err: stopErr}
-		}
+		return m.togglePlayback()
 	case "n":
 		if m.queueIndex+1 < len(m.queue) {
 			return m.playIndex(m.queueIndex + 1)
@@ -528,29 +663,17 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return m.playIndex(m.queueIndex - 1)
 		}
 	case "h", "l":
-		if m.playing {
-			seconds := 10
-			if key == "h" {
-				seconds = -10
-			}
-			return func() tea.Msg { return controlMsg{err: m.player.Seek(seconds)} }
+		seconds := 10.0
+		if key == "h" {
+			seconds = -10
 		}
-	case "+", "=", "-":
-		m.volume += 5
-		if key == "-" {
-			m.volume -= 10
-		}
-		m.volume = min(100, max(0, m.volume))
-		if m.playing {
-			value := m.volume
-			return func() tea.Msg { return controlMsg{err: m.player.Volume(value)} }
-		}
+		return m.seekTo(m.position + seconds)
+	case "+", "=":
+		return m.setVolume(m.volume + 5)
+	case "-":
+		return m.setVolume(m.volume - 5)
 	case "x":
-		m.playing = false
-		m.paused = false
-		m.generation++
-		m.status = "Stopped"
-		return m.stopPlayer()
+		return m.stopPlayback()
 	case "d":
 		if m.view == "queue" && m.selected > m.queueIndex && m.selected < len(m.queue) {
 			m.queue = slices.Delete(m.queue, m.selected, m.selected+1)
@@ -660,7 +783,13 @@ func (m *Model) acceptSongs(songs []navidrome.Song, appendQueue bool) tea.Cmd {
 	m.status = ""
 	return m.playIndex(0)
 }
-func (m *Model) playIndex(index int) tea.Cmd { return m.playAt(index, 0) }
+func (m *Model) playIndex(index int) tea.Cmd {
+	if index < 0 || index >= len(m.queue) {
+		return nil
+	}
+	m.visual.reset()
+	return m.playAt(index, 0)
+}
 func (m *Model) playAt(index int, seconds float64) tea.Cmd {
 	if index < 0 || index >= len(m.queue) {
 		return nil
@@ -698,7 +827,28 @@ func (m *Model) count() int {
 	}
 	return 0
 }
-func (m *Model) rows() int { return max(1, m.height-12) }
+func (m *Model) openPanel(view string) {
+	if m.view == view {
+		return
+	}
+	if m.view != "queue" && m.view != "details" {
+		m.libraryView, m.librarySelection, m.libraryTop = m.view, m.selected, m.top
+	}
+	m.view = view
+	m.selected, m.top = max(0, m.queueIndex), 0
+	m.keepVisible()
+}
+
+func (m *Model) closePanel() {
+	m.view = m.libraryView
+	if m.view == "" {
+		m.view = m.mode
+	}
+	m.selected, m.top = m.librarySelection, m.libraryTop
+	m.libraryView = ""
+	m.keepVisible()
+}
+
 func (m *Model) move(delta int) {
 	m.selected = min(max(0, m.selected+delta), max(0, m.count()-1))
 	m.keepVisible()
@@ -711,6 +861,7 @@ func (m *Model) keepVisible() {
 		m.top = m.selected - m.rows() + 1
 	}
 	m.top = min(max(0, m.top), max(0, m.count()-m.rows()))
+	m.selected = min(max(0, m.selected), max(0, m.count()-1))
 }
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -719,13 +870,6 @@ func clean(s string) string {
 		}
 		return r
 	}, s)
-}
-func removeLast(s string) string {
-	if s == "" {
-		return s
-	}
-	_, size := utf8.DecodeLastRuneInString(s)
-	return s[:len(s)-size]
 }
 func clock(seconds int) string { return fmt.Sprintf("%d:%02d", max(0, seconds)/60, max(0, seconds)%60) }
 func safeURL(server string) string {

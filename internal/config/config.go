@@ -95,13 +95,20 @@ func Authenticate(server, user, password string) (Connection, error) {
 	return c, nil
 }
 
-func Save(path string, c Connection) (err error) {
+func Save(path string, c Connection) error {
+	if err := saveJSON(path, c); err != nil {
+		return fmt.Errorf("save connection: %w", err)
+	}
+	return nil
+}
+
+func saveJSON(path string, value any) (err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".connection-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".sleeve-*")
 	if err != nil {
-		return fmt.Errorf("create connection file: %w", err)
+		return fmt.Errorf("create temporary file: %w", err)
 	}
 	temporary := f.Name()
 	defer func() {
@@ -114,17 +121,17 @@ func Save(path string, c Connection) (err error) {
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	if err := json.NewEncoder(f).Encode(c); err != nil {
-		return fmt.Errorf("write connection: %w", err)
+	if err := json.NewEncoder(f).Encode(value); err != nil {
+		return fmt.Errorf("write config: %w", err)
 	}
 	if err := f.Sync(); err != nil {
-		return fmt.Errorf("sync connection: %w", err)
+		return fmt.Errorf("sync config: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("close connection: %w", err)
+		return fmt.Errorf("close config: %w", err)
 	}
 	if err := os.Rename(temporary, path); err != nil {
-		return fmt.Errorf("save connection atomically: %w", err)
+		return fmt.Errorf("replace config: %w", err)
 	}
 	return nil
 }

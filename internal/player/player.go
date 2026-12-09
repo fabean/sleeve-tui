@@ -40,6 +40,8 @@ type Player struct {
 	stopping   bool
 	pending    map[int]chan reply
 	events     chan Event
+	visual     VisualFrame
+	visualAt   time.Time
 }
 
 func New(ctx context.Context) *Player {
@@ -74,7 +76,13 @@ func (p *Player) start() error {
 		"--load-context-menu=no", "--load-positioning=no", "--load-select=no",
 		"--load-stats-overlay=no", "--audio-display=no", "--vo=null",
 	)
-	cmd.Stdout = io.Discard
+	// mpv writes only the audio analysis records to stdout; interactive and
+	// diagnostic output is disabled above.
+	measurements, err := cmd.StdoutPipe()
+	if err != nil {
+		os.RemoveAll(directory)
+		return fmt.Errorf("open audio analysis pipe: %w", err)
+	}
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
 		os.RemoveAll(directory)
@@ -82,6 +90,7 @@ func (p *Player) start() error {
 	}
 	done := make(chan struct{})
 	go func() {
+		p.readVisuals(measurements)
 		// Exit diagnostics are intentionally not forwarded: mpv can include authenticated URLs.
 		cmd.Wait()
 		os.RemoveAll(directory)
@@ -220,12 +229,13 @@ func (p *Player) LoadAt(source string, generation int, seconds float64) error {
 	}
 	p.mu.Lock()
 	p.generation = generation
+	p.visual = VisualFrame{}
 	p.mu.Unlock()
-	command := []any{"loadfile", source, "replace"}
+	options := map[string]string{"af": visualFilter(generation)}
 	if seconds > 0 {
-		command = append(command, -1, map[string]string{"start": fmt.Sprintf("%.3f", seconds)})
+		options["start"] = fmt.Sprintf("%.3f", seconds)
 	}
-	if _, err := p.call(command); err != nil {
+	if _, err := p.call([]any{"loadfile", source, "replace", -1, options}); err != nil {
 		return err
 	}
 	_, err := p.call([]any{"set_property", "pause", false})
@@ -235,8 +245,8 @@ func (p *Player) Pause(paused bool) error {
 	_, err := p.call([]any{"set_property", "pause", paused})
 	return err
 }
-func (p *Player) Seek(seconds int) error {
-	_, err := p.call([]any{"seek", seconds, "relative"})
+func (p *Player) SeekTo(seconds float64) error {
+	_, err := p.call([]any{"seek", seconds, "absolute+exact"})
 	return err
 }
 func (p *Player) Volume(value int) error {
