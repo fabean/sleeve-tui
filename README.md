@@ -8,7 +8,19 @@ Sleeve plays albums from your Navidrome library in a Linux terminal. Flip throug
 
 You’ll need a Navidrome account and a terminal at least 38 columns wide by 12 rows high. A wider window leaves room for cover art beside the library.
 
-### Arch Linux and Omarchy
+### Install a release
+
+Open the [latest release](https://github.com/fabean/sleeve-tui/releases/latest) and choose a download for your machine. Run `uname -m` to check its architecture.
+
+| System | Download | Install |
+| --- | --- | --- |
+| Arch Linux or Omarchy on `x86_64` | Package ending in `x86_64.pkg.tar.zst` | Open the package with `sudo pacman -U` followed by its path. It includes the launcher and icon. |
+| Linux on `x86_64` | Archive ending in `linux-amd64.tar.gz` | Install mpv 0.41 or newer, extract the archive, and run `./sleeve-tui` inside the extracted folder. |
+| Linux on `aarch64` or `arm64` | Archive ending in `linux-arm64.tar.gz` | Follow the same steps as for the AMD64 archive. |
+
+Each release includes SHA-256 checksums and copyable install commands. To put an extracted binary on your path, run `install -Dm755 sleeve-tui "$HOME/.local/bin/sleeve-tui"` inside its folder and make sure `~/.local/bin` is on your `PATH`.
+
+### Build from source on Arch Linux or Omarchy
 
 Run these commands as your regular user. The installer uses `makepkg` to install the Go and mpv dependencies and build a pacman package with the player, launcher entry, and icon.
 
@@ -22,7 +34,7 @@ sleeve-tui
 
 You can also open **Sleeve TUI** from the app launcher. To update, run `git pull --ff-only` and `./bin/install` in the same checkout.
 
-### Other Linux distributions
+### Build from source on other Linux distributions
 
 Install Git, Go 1.27 or newer, and mpv 0.41 or newer. Build and run Sleeve from the checkout.
 

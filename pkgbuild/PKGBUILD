@@ -1,6 +1,6 @@
 pkgname=sleeve-tui
 pkgver=0.7.0
-pkgrel=3
+pkgrel=4
 pkgdesc='A low-memory, album-first Navidrome TUI built with Go and Bubble Tea'
 arch=('x86_64' 'aarch64')
 license=('MIT')
